@@ -88,7 +88,11 @@ export function sanitizeArtistsForPublic(artists: unknown): unknown {
   return artists.filter(isItemPublished).map((artist) => {
     if (!artist || typeof artist !== "object") return artist;
     const value = { ...(artist as Record<string, unknown>) };
-    if (Array.isArray(value.portfolioItems)) value.portfolioItems = value.portfolioItems.filter(isItemPublished);
+    if (Array.isArray(value.portfolioItems)) value.portfolioItems = value.portfolioItems.filter(isItemPublished).map((item: Record<string, unknown>) => {
+      const result = { ...item };
+      if (Array.isArray(result.media)) result.media = result.media.filter(isItemPublished);
+      return result;
+    });
     return value;
   });
 }

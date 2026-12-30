@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "./workspace/EditingContext";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -15,8 +16,20 @@ const ACCEPT = "image/*,audio/*,video/mp4,video/webm,application/pdf";
 
 function safeName(n: string) {
   const dot = n.lastIndexOf(".");
-  const base = (dot > 0 ? n.slice(0, dot) : n).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9-_]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "arquivo";
-  const ext = dot > 0 ? n.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "") : "";
+  const base =
+    (dot > 0 ? n.slice(0, dot) : n)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9-_]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .toLowerCase() || "arquivo";
+  const ext =
+    dot > 0
+      ? n
+          .slice(dot + 1)
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "")
+      : "";
   return `${Date.now()}-${base}${ext ? "." + ext : ""}`;
 }
 
@@ -70,6 +83,7 @@ async function listAll(prefix = "", depth = 0): Promise<MediaFile[]> {
 }
 
 export function MediaLibrary() {
+  const [usageKnown, setUsageKnown] = useState(false);
   const [files, setFiles] = useState<MediaFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -80,26 +94,39 @@ export function MediaLibrary() {
   const [dragOver, setDragOver] = useState(false);
   const [contentRows, setContentRows] = useState<{ key: string; text: string }[]>([]);
 
+  useUnsavedChanges("media", false, Boolean(uploading));
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setUsageKnown(false);
     try {
       const list = await listAll();
       list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       if (list.length) {
-        const { data } = await supabase.storage
-          .from(BUCKET)
-          .createSignedUrls(list.map((f) => f.path), URL_TTL);
+        const { data } = await supabase.storage.from(BUCKET).createSignedUrls(
+          list.map((f) => f.path),
+          URL_TTL,
+        );
         const map = new Map((data || []).map((d) => [d.path, d.signedUrl]));
         list.forEach((f) => (f.url = map.get(f.path) || undefined));
       }
       setFiles(list);
-      const { data: rows } = await supabase.from("site_content").select("key, value");
-      setContentRows((rows || []).map((r) => {
-        let text = "";
-        try { text = JSON.stringify(r.value) || ""; } catch { /* ignore */ }
-        return { key: String(r.key), text };
-      }));
+      const { data: rows, error: usageError } = await supabase
+        .from("site_content")
+        .select("key, value");
+      setUsageKnown(!usageError);
+      setContentRows(
+        (rows || []).map((r) => {
+          let text = "";
+          try {
+            text = JSON.stringify(r.value) || "";
+          } catch {
+            /* ignore */
+          }
+          return { key: String(r.key), text };
+        }),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Falha ao listar arquivos.");
     } finally {
@@ -127,19 +154,33 @@ export function MediaLibrary() {
     let ok = 0;
     for (let i = 0; i < arr.length; i++) {
       const f = arr[i];
-      if (f.size > MAX_UPLOAD) { toast.error(`${f.name}: maior que 100 MB.`); continue; }
+      if (f.size > MAX_UPLOAD) {
+        toast.error(`${f.name}: maior que 100 MB.`);
+        continue;
+      }
       setUploading(`Enviando ${i + 1} de ${arr.length}…`);
       const folder = `biblioteca/${kindOf(f.type, f.name)}`;
-      const { error: err } = await supabase.storage.from(BUCKET).upload(`${folder}/${safeName(f.name)}`, f, { contentType: f.type || undefined, upsert: false });
-      if (err) toast.error(`${f.name}: ${err.message}`); else ok++;
+      const { error: err } = await supabase.storage
+        .from(BUCKET)
+        .upload(`${folder}/${safeName(f.name)}`, f, {
+          contentType: f.type || undefined,
+          upsert: false,
+        });
+      if (err) toast.error(`${f.name}: ${err.message}`);
+      else ok++;
     }
     setUploading(null);
-    if (ok) { toast.success(`${ok} arquivo(s) enviado(s).`); await load(); }
+    if (ok) {
+      toast.success(`${ok} arquivo(s) enviado(s).`);
+      await load();
+    }
   }
 
   const counts = useMemo(() => {
     const c = { all: files.length, image: 0, audio: 0, video: 0, other: 0 };
-    files.forEach((f) => { c[kindOf(f.mime, f.name)]++; });
+    files.forEach((f) => {
+      c[kindOf(f.mime, f.name)]++;
+    });
     return c;
   }, [files]);
 
@@ -181,22 +222,56 @@ export function MediaLibrary() {
       </div>
 
       <label
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
         onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => { e.preventDefault(); setDragOver(false); void upload(e.dataTransfer.files); }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          void upload(e.dataTransfer.files);
+        }}
         className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed p-6 text-center text-sm ${dragOver ? "border-primary bg-primary/5" : "border-border bg-muted/40"}`}
       >
         <Upload className="h-6 w-6 text-muted-foreground" />
-        <span className="font-medium">{uploading || "Arraste arquivos aqui ou clique para escolher"}</span>
-        <span className="text-xs text-muted-foreground">Imagens, áudios, vídeos MP4/WebM e PDF · até 100 MB cada · vários de uma vez</span>
-        <input type="file" multiple accept={ACCEPT} className="hidden" disabled={!!uploading}
-          onChange={(e) => { void upload(e.target.files); e.target.value = ""; }} />
+        <span className="font-medium">
+          {uploading || "Arraste arquivos aqui ou clique para escolher"}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          Imagens, áudios, vídeos MP4/WebM e PDF · até 100 MB cada · vários de uma vez
+        </span>
+        <input
+          type="file"
+          multiple
+          accept={ACCEPT}
+          aria-label="Escolher arquivos para enviar"
+          className="sr-only"
+          disabled={!!uploading}
+          onChange={(e) => {
+            void upload(e.target.files);
+            e.target.value = "";
+          }}
+        />
       </label>
 
       <div className="flex flex-wrap gap-1 border-b border-border" role="tablist">
-        {([["all","Todos"],["image","Imagens"],["audio","Áudios"],["video","Vídeos"],["other","Documentos/Outros"]] as const).map(([k,l]) => (
-          <button key={k} role="tab" aria-selected={kind === k} onClick={() => setKind(k)}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm ${kind === k ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+        {(
+          [
+            ["all", "Todos"],
+            ["image", "Imagens"],
+            ["audio", "Áudios"],
+            ["video", "Vídeos"],
+            ["other", "Documentos/Outros"],
+          ] as const
+        ).map(([k, l]) => (
+          <button
+            key={k}
+            role="tab"
+            aria-selected={kind === k}
+            onClick={() => setKind(k)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm ${kind === k ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          >
             {l} <span className="text-xs text-muted-foreground">({counts[k]})</span>
           </button>
         ))}
@@ -204,20 +279,29 @@ export function MediaLibrary() {
 
       <div className="flex flex-wrap gap-2">
         <Input
+          aria-label="Buscar por nome ou pasta…"
           className="max-w-xs"
           placeholder="Buscar por nome ou pasta…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         <Input
+          aria-label="Filtrar por data de envio"
           type="date"
           className="w-44"
           value={date}
           onChange={(e) => setDate(e.target.value)}
-          aria-label="Filtrar por data"
         />
         {query || date || kind !== "all" ? (
-          <Button variant="ghost" size="sm" onClick={() => { setQuery(""); setDate(""); setKind("all"); }}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setQuery("");
+              setDate("");
+              setKind("all");
+            }}
+          >
             Limpar
           </Button>
         ) : null}
@@ -237,7 +321,10 @@ export function MediaLibrary() {
         {filtered.map((f) => {
           const k = kindOf(f.mime, f.name);
           return (
-            <div key={f.path} className="flex flex-col overflow-hidden rounded-md border border-border bg-card">
+            <div
+              key={f.path}
+              className="flex flex-col overflow-hidden rounded-md border border-border bg-card"
+            >
               <a
                 href={f.url}
                 target="_blank"
@@ -245,7 +332,12 @@ export function MediaLibrary() {
                 className="flex aspect-square items-center justify-center bg-muted"
               >
                 {k === "image" && f.url ? (
-                  <img src={f.url} alt={f.name} loading="lazy" className="h-full w-full object-cover" />
+                  <img
+                    src={f.url}
+                    alt={f.name}
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
                 ) : k === "video" ? (
                   <FileVideo className="h-10 w-10 text-muted-foreground" />
                 ) : k === "audio" ? (
@@ -255,22 +347,37 @@ export function MediaLibrary() {
                 )}
               </a>
               <div className="space-y-1 p-2">
-                <p className="truncate text-xs font-medium" title={f.path}>{f.name}</p>
+                <p className="truncate text-xs font-medium" title={f.path}>
+                  {f.name}
+                </p>
                 <p className="truncate text-[11px] text-muted-foreground" title={f.path}>
                   {f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "/"}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {f.createdAt ? new Date(f.createdAt).toLocaleDateString("pt-BR") : "—"} · {formatBytes(f.size)}
+                  {f.createdAt ? new Date(f.createdAt).toLocaleDateString("pt-BR") : "—"} ·{" "}
+                  {formatBytes(f.size)}
                 </p>
                 {(() => {
                   const u = usedBy(f.path);
                   return (
-                    <p className={`truncate text-[11px] ${u.length ? "text-foreground" : "text-muted-foreground"}`} title={u.join(", ")}>
-                      {u.length ? `Em uso: ${u.join(", ")}` : "Sem uso detectado"}
+                    <p
+                      className={`truncate text-[11px] ${u.length ? "text-foreground" : "text-muted-foreground"}`}
+                      title={u.join(", ")}
+                    >
+                      {!usageKnown
+                        ? "Uso não verificado: recarregue a biblioteca"
+                        : u.length
+                          ? `Em uso: ${u.join(", ")}`
+                          : "Sem uso detectado"}
                     </p>
                   );
                 })()}
-                <Button size="sm" variant="secondary" className="h-7 w-full text-xs" onClick={() => void copy(f.url)}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 w-full text-xs"
+                  onClick={() => void copy(f.url)}
+                >
                   <Copy className="mr-1 h-3 w-3" /> Copiar URL
                 </Button>
               </div>

@@ -56,13 +56,14 @@ function baseKeyOf(key: string): string {
   return key.endsWith("-admin") ? key.slice(0, -"-admin".length) : key;
 }
 
-/** Lê todas as chaves de diagnóstico com valor completo. Nunca lança. */
+/** Lê as chaves de diagnóstico; falhas são exibidas pelo painel. */
 export async function fetchDiagnosticRows(): Promise<ContentDiagRow[]> {
   const { data, error } = await supabase
     .from("site_content")
     .select("key, value, published, updated_at")
     .in("key", DIAGNOSTIC_KEYS);
-  if (error || !data) return [];
+  if (error) throw new Error("Não foi possível carregar o diagnóstico do conteúdo.");
+  if (!data) return [];
   return data.map((row) => {
     let size = 0;
     let count: number | null = null;

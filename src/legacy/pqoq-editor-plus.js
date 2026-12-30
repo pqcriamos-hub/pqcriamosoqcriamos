@@ -597,7 +597,7 @@ import { isPublicLive, isScheduledFuture } from "../lib/release-schedule";
     const empty = (value) => (String(value || "").trim() ? "" : " is-empty");
     return `
       <article class="card gallery-card gallery-card-plus${unpub}" data-gallery-id="${card.id}">
-        <button class="gallery-thumb gallery-card-open${card.coverImage ? "" : " is-empty"}" type="button" data-open-gallery="${card.id}" data-layout-key="gallery.${card.id}.cover"${coverStyle}></button>
+        <button class="gallery-thumb gallery-card-open${card.coverImage ? "" : " is-empty"}" type="button" aria-label="Abrir galeria ${escapeHtml(card.title || 'Acervo')}" data-open-gallery="${card.id}" data-layout-key="gallery.${card.id}.cover"${coverStyle}></button>
         <span class="gallery-status admin-only">${!card.published ? "Rascunho" : isScheduledFuture(card) ? "Programada" : "Publicada"}</span>
         <div class="meta${empty(card.meta)}" data-gallery-field="meta" data-layout-key="gallery.${card.id}.meta">${escapeHtml(card.meta)}</div>
         <h2 class="${empty(card.title).trim()}" data-gallery-field="title" data-layout-key="gallery.${card.id}.title">${escapeHtml(card.title)}</h2>
@@ -664,7 +664,8 @@ import { isPublicLive, isScheduledFuture } from "../lib/release-schedule";
           ${videoMarkup}
           <span class="gallery-status admin-only">${!item.published ? "Rascunho" : isScheduledFuture(item) ? "Programado" : "Publicado"}</span>
         </div>`
-      : `<label class="gallery-asset-image${item.image ? "" : " is-empty"}"${imageStyle}>
+      : `<label class="gallery-asset-image${item.image ? "" : " is-empty"}">
+          ${item.image ? `<img class="gallery-asset-photo" src="${escapeHtml(item.image)}" alt="${escapeHtml(item.alt || item.caption || item.title || 'Foto do acervo')}" loading="lazy" decoding="async">` : ""}
           <span class="gallery-asset-placeholder">Imagem</span>
           <input class="admin-only" type="file" accept="image/*" data-gallery-item-image="${cardId}" data-gallery-item="${item.id}" aria-label="Enviar imagem do ${escapeHtml(label)}">
           <button class="gallery-asset-zoom" type="button" data-open-lightbox="${item.id}" data-gallery-id="${cardId}" aria-label="Ampliar ${escapeHtml(label)}"></button>
@@ -1049,7 +1050,16 @@ import { isPublicLive, isScheduledFuture } from "../lib/release-schedule";
     showLightbox({ cardId, items, index });
   }
 
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && document.getElementById("gallery-lightbox")?.classList.contains("is-open")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeLightbox();
+    }
+  }, true);
+  let lightboxReturnFocus = null;
   function showLightbox(state) {
+    lightboxReturnFocus = document.activeElement;
     ensureLightbox();
     lightboxState = state;
     const lb = document.getElementById("gallery-lightbox");
@@ -1057,6 +1067,7 @@ import { isPublicLive, isScheduledFuture } from "../lib/release-schedule";
     renderLightbox();
     lb?.classList.add("is-open");
     lb?.setAttribute("aria-hidden", "false");
+    lb?.querySelector("[data-close-lightbox]")?.focus();
   }
 
   // Portfolio lightbox: items are read from the rendered tiles so it works for
@@ -1074,7 +1085,7 @@ import { isPublicLive, isScheduledFuture } from "../lib/release-schedule";
         title: (tile.querySelector("[data-portfolio-field='title']")?.textContent || "").trim(),
         caption: (tile.querySelector("[data-portfolio-field='caption']")?.textContent || "").trim(),
         description: "",
-        credit: "Portfolio",
+        credit: tile.dataset.credit || "",
         tags: []
       };
     }).filter((item) => item.image);
@@ -1124,6 +1135,7 @@ import { isPublicLive, isScheduledFuture } from "../lib/release-schedule";
     lb?.classList.remove("is-zoomed");
     lb?.setAttribute("aria-hidden", "true");
     lightboxState = null;
+    lightboxReturnFocus?.focus();
   }
 
   // ---- Sharing ------------------------------------------------------------

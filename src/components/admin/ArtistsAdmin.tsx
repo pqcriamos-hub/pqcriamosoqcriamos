@@ -1,3 +1,8 @@
+import { ArtistAlbumsEditor } from "./ArtistAlbumsEditor";
+import { AdminField as Field } from "./workspace/AdminField";
+import { isPublicLive } from "@/lib/release-schedule";
+import { useUnsavedChanges } from "./workspace/EditingContext";
+import { AdminLoadError } from "./workspace/AdminLoadError";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -86,7 +91,9 @@ function emptyArtist(): ArtistItem {
 }
 
 export function ArtistsAdmin() {
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryKey: ["admin", "artists"],
     queryFn: async () => ({
       artists: await fetchContentValue<ArtistItem[]>("artists", []),
@@ -100,9 +107,9 @@ export function ArtistsAdmin() {
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft" | "no-episodes">(
-    "all",
-  );
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "published" | "scheduled" | "draft" | "no-episodes"
+  >("all");
   const [editing, setEditing] = useState<ArtistItem | null>(null);
   const [original, setOriginal] = useState<ArtistItem | null>(null);
   const [linkedIds, setLinkedIds] = useState<string[]>([]);
@@ -137,12 +144,19 @@ export function ArtistsAdmin() {
       JSON.stringify([...linkedIds].sort()) !== JSON.stringify([...originalLinkedIds].sort()));
 
   const requestClose = () => {
+    if (uploading || modalSaving) return;
     if (modalDirty) setConfirmDiscard(true);
     else closeEditor();
   };
 
+  useUnsavedChanges(
+    "ArtistsAdmin",
+    dirty || modalDirty,
+    saveState === "saving" || uploading || modalSaving,
+  );
+
   useEffect(() => {
-    if (data) {
+    if (data && !dirty) {
       setArtists(data.artists);
       setEpisodes(data.episodes);
       setDirty(false);
@@ -152,7 +166,8 @@ export function ArtistsAdmin() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return artists.filter((a) => {
-      if (statusFilter === "published" && !isPublished(a)) return false;
+      if (statusFilter === "published" && !isPublicLive(a)) return false;
+      if (statusFilter === "scheduled" && (!isPublished(a) || !isScheduledFuture(a))) return false;
       if (statusFilter === "draft" && isPublished(a)) return false;
       if (statusFilter === "no-episodes" && artistEpisodeStats(a, episodes).publishedCount > 0) {
         return false;
@@ -213,7 +228,7 @@ export function ArtistsAdmin() {
       return;
     }
 
-    const item: ArtistItem = { ...editing, name, slug };
+    const item: ArtistItem = { ...editing, name, slug, contentSource: "artists" };
     const exists = artists.some((a) => a.id === item.id);
     const nextArtists = exists
       ? artists.map((a) => (a.id === item.id ? item : a))
@@ -301,11 +316,12 @@ export function ArtistsAdmin() {
     }
   };
 
+  if (isError) return <AdminLoadError retry={() => void refetch()} />;
   if (isLoading) return <p className="text-sm text-muted-foreground">Carregando artistas…</p>;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="admin-module-header flex items-center justify-between">
         <h2 className="text-lg font-semibold">Artistas</h2>
         <div className="flex items-center gap-2">
           {dirty ? <span className="text-xs text-amber-600">Alterações não salvas</span> : null}
@@ -323,10 +339,15 @@ export function ArtistsAdmin() {
         </div>
       </div>
 
-      {errorMsg ? <p className="text-sm text-destructive">{errorMsg}</p> : null}
+      {errorMsg ? (
+        <p role="alert" className="text-sm text-destructive">
+          {errorMsg}
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <Input
+          aria-label="Buscar por nome ou tag…"
           placeholder="Buscar por nome ou tag…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -336,12 +357,13 @@ export function ArtistsAdmin() {
           value={statusFilter}
           onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}
         >
-          <SelectTrigger className="w-40">
+          <SelectTrigger aria-label="Filtrar por publicação" className="w-40">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Todos</SelectItem>
-            <SelectItem value="published">Publicados</SelectItem>
+            <SelectItem value="published">No ar</SelectItem>
+            <SelectItem value="scheduled">Programados</SelectItem>
             <SelectItem value="draft">Rascunhos</SelectItem>
             <SelectItem value="no-episodes">Sem episódios publicados</SelectItem>
           </SelectContent>
@@ -414,6 +436,7 @@ export function ArtistsAdmin() {
                             size="icon"
                             variant="ghost"
                             onClick={() => move(a.id, -1)}
+                            aria-label="Subir"
                             title="Subir"
                           >
                             <ArrowUp className="h-4 w-4" />
@@ -422,6 +445,7 @@ export function ArtistsAdmin() {
                             size="icon"
                             variant="ghost"
                             onClick={() => move(a.id, 1)}
+                            aria-label="Descer"
                             title="Descer"
                           >
                             <ArrowDown className="h-4 w-4" />
@@ -430,6 +454,7 @@ export function ArtistsAdmin() {
                             size="icon"
                             variant="ghost"
                             onClick={() => openEditor(a)}
+                            aria-label="Editar"
                             title="Editar"
                           >
                             <Pencil className="h-4 w-4" />
@@ -439,6 +464,7 @@ export function ArtistsAdmin() {
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-muted"
+                            aria-label="Ver no site"
                             title="Ver no site"
                           >
                             <ExternalLink className="h-4 w-4" />
@@ -447,6 +473,7 @@ export function ArtistsAdmin() {
                             size="icon"
                             variant="ghost"
                             onClick={() => setConfirmId(a.id)}
+                            aria-label="Remover"
                             title="Remover"
                           >
                             <Trash2 className="h-4 w-4 text-destructive" />
@@ -467,15 +494,18 @@ export function ArtistsAdmin() {
           value={editing}
           uploading={uploading}
           saving={modalSaving}
-          errorMsg={modalError}
+          errorMsg={modalError || errorMsg}
           episodes={episodes}
           linkedIds={linkedIds}
           onToggleLink={(id, on) =>
-            setLinkedIds((prev) => (on ? [...new Set([...prev, id])] : prev.filter((x) => x !== id)))
+            setLinkedIds((prev) =>
+              on ? [...new Set([...prev, id])] : prev.filter((x) => x !== id),
+            )
           }
           onChange={setEditing}
           onUpload={onUpload}
           onUploadItem={onUploadItem}
+          onAlbumBusy={setUploading}
           onCancel={requestClose}
           onApply={() => void saveEditor()}
         />
@@ -517,7 +547,7 @@ export function ArtistsAdmin() {
   );
 }
 
-function ArtistEditor({
+export function ArtistEditor({
   value,
   uploading,
   saving,
@@ -528,6 +558,7 @@ function ArtistEditor({
   onChange,
   onUpload,
   onUploadItem,
+  onAlbumBusy,
   onCancel,
   onApply,
 }: {
@@ -541,6 +572,7 @@ function ArtistEditor({
   onChange: (a: ArtistItem) => void;
   onUpload: (file: File) => void;
   onUploadItem: (kind: "portfolioItems" | "linkItems", itemId: string, file: File) => void;
+  onAlbumBusy: (busy: boolean) => void;
   onCancel: () => void;
   onApply: () => void;
 }) {
@@ -550,6 +582,14 @@ function ArtistEditor({
   const contactInfo = value.contactInfo || {};
   const setPortfolio = (next: ArtistPortfolioItem[]) => set({ portfolioItems: next });
   const setLinkItems = (next: ArtistLinkItem[]) => set({ linkItems: next });
+  const moveEntry = <T,>(entries: T[], id: string, direction: number): T[] => {
+    const index = entries.findIndex((item) => (item as { id: string }).id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= entries.length) return entries;
+    const next = [...entries];
+    [next[index], next[target]] = [next[target], next[index]];
+    return next;
+  };
   const linkableEpisodes = episodes.filter((ep) => !isEpisodeZero(ep));
 
   return (
@@ -559,11 +599,15 @@ function ArtistEditor({
           <DialogTitle>{value.name ? "Editar artista" : "Novo artista"}</DialogTitle>
           <DialogDescription>
             Dados individuais deste artista. As alterações são salvas no Supabase ao clicar em
-            “Salvar alterações”.
+            “Salvar artista no site”.
           </DialogDescription>
         </DialogHeader>
 
-        {errorMsg ? <p className="text-sm text-destructive">{errorMsg}</p> : null}
+        {errorMsg ? (
+          <p role="alert" className="text-sm text-destructive">
+            {errorMsg}
+          </p>
+        ) : null}
 
         <div className="grid gap-6 md:grid-cols-[220px_1fr]">
           {/* Coluna da foto */}
@@ -593,7 +637,9 @@ function ArtistEditor({
                 onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])}
               />
               {isBase64(value.image) ? (
-                <p className="text-xs text-amber-600">Foto base64 legado — reenvie para o Storage.</p>
+                <p className="text-xs text-amber-600">
+                  Foto base64 legado — reenvie para o Storage.
+                </p>
               ) : null}
               {value.image ? (
                 <Button
@@ -620,8 +666,9 @@ function ArtistEditor({
                   <Button
                     size="icon"
                     variant="outline"
-                    title="Gerar slug pelo nome"
                     aria-label="Gerar slug pelo nome"
+                    title="Gerar slug pelo nome"
+
                     onClick={() => set({ slug: slugify(value.name || value.id) })}
                   >
                     <Wand2 className="h-4 w-4" />
@@ -676,6 +723,7 @@ function ArtistEditor({
               />
             </Field>
 
+            <ArtistAlbumsEditor artistId={value.id} items={portfolioItems} onChange={setPortfolio} onBusy={onAlbumBusy} disabled={saving || uploading} />
             <div className="space-y-3 rounded-md border p-4">
               <div className="flex items-center justify-between">
                 <h4 className="text-sm font-semibold">Portfólio (obras do modal)</h4>
@@ -695,8 +743,13 @@ function ArtistEditor({
               {portfolioItems.length === 0 ? (
                 <p className="text-xs text-muted-foreground">Nenhuma obra cadastrada.</p>
               ) : (
-                portfolioItems.map((item) => (
-                  <div key={item.id} className="space-y-2 rounded border p-3">
+                portfolioItems.filter((item) => item.type !== "album").map((item) => (
+                  <div key={item.id} className="space-y-2 rounded border p-3" data-portfolio-editor={item.id}>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={item.published !== false} disabled={saving || uploading} onChange={(e) => setPortfolio(portfolioItems.map(p => p.id === item.id ? { ...p, published: e.target.checked } : p))} /> Publicar item</label>
+                      <Button type="button" size="sm" variant="outline" disabled={saving || uploading || portfolioItems[0]?.id === item.id} onClick={() => setPortfolio(moveEntry(portfolioItems, item.id, -1))}>Mover item para cima</Button>
+                      <Button type="button" size="sm" variant="outline" disabled={saving || uploading || portfolioItems[portfolioItems.length - 1]?.id === item.id} onClick={() => setPortfolio(moveEntry(portfolioItems, item.id, 1))}>Mover item para baixo</Button>
+                    </div>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Field label="Título">
                         <Input
@@ -712,7 +765,7 @@ function ArtistEditor({
                       </Field>
                       <Field label="Link">
                         <Input
-                          value={item.link || ""}
+                          value={item.link ?? item.url ?? ""}
                           onChange={(e) =>
                             setPortfolio(
                               portfolioItems.map((p) =>
@@ -755,9 +808,7 @@ function ArtistEditor({
                         size="icon"
                         variant="ghost"
                         aria-label="Remover obra"
-                        onClick={() =>
-                          setPortfolio(portfolioItems.filter((p) => p.id !== item.id))
-                        }
+                        onClick={() => { if (window.confirm("Remover esta obra do portfólio?")) setPortfolio(portfolioItems.filter((p) => p.id !== item.id)); }}
                         title="Remover obra"
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
@@ -789,6 +840,10 @@ function ArtistEditor({
               ) : (
                 linkItems.map((item) => (
                   <div key={item.id} className="space-y-2 rounded border p-3">
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" size="sm" variant="outline" disabled={saving || uploading || linkItems[0]?.id === item.id} onClick={() => setLinkItems(moveEntry(linkItems, item.id, -1))}>Mover link para cima</Button>
+                      <Button type="button" size="sm" variant="outline" disabled={saving || uploading || linkItems[linkItems.length - 1]?.id === item.id} onClick={() => setLinkItems(moveEntry(linkItems, item.id, 1))}>Mover link para baixo</Button>
+                    </div>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Field label="Título">
                         <Input
@@ -804,7 +859,7 @@ function ArtistEditor({
                       </Field>
                       <Field label="URL">
                         <Input
-                          value={item.href || ""}
+                          value={item.href ?? item.url ?? ""}
                           onChange={(e) =>
                             setLinkItems(
                               linkItems.map((l) =>
@@ -817,7 +872,7 @@ function ArtistEditor({
                     </div>
                     <Field label="Legenda">
                       <Input
-                        value={item.caption || ""}
+                        value={item.caption ?? item.description ?? ""}
                         onChange={(e) =>
                           setLinkItems(
                             linkItems.map((l) =>
@@ -845,7 +900,7 @@ function ArtistEditor({
                         size="icon"
                         variant="ghost"
                         aria-label="Remover link"
-                        onClick={() => setLinkItems(linkItems.filter((l) => l.id !== item.id))}
+                        onClick={() => { if (window.confirm("Remover este link do perfil?")) setLinkItems(linkItems.filter((l) => l.id !== item.id)); }}
                         title="Remover link"
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
@@ -942,7 +997,12 @@ function ArtistEditor({
               onChange={(e) => set({ publishAt: localInputToIso(e.target.value) })}
             />
             {value.publishAt ? (
-              <Button type="button" size="sm" variant="ghost" onClick={() => set({ publishAt: undefined })}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => set({ publishAt: undefined })}
+              >
                 Limpar
               </Button>
             ) : null}
@@ -952,20 +1012,11 @@ function ArtistEditor({
               Cancelar
             </Button>
             <Button onClick={onApply} disabled={uploading || saving}>
-              {saving ? "Salvando…" : "Salvar alterações"}
+              {saving ? "Salvando…" : "Salvar artista no site"}
             </Button>
           </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs">{label}</Label>
-      {children}
-    </div>
   );
 }

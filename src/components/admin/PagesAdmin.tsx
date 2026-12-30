@@ -1,3 +1,5 @@
+import { useUnsavedChanges } from "./workspace/EditingContext";
+import { AdminLoadError } from "./workspace/AdminLoadError";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -25,18 +27,26 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 
 export function PagesAdmin() {
   const texts = useQuery({
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryKey: ["admin", "editable-content"],
     queryFn: () => fetchContentValue<EditableContentMap>("editable-content", {}),
   });
   const photos = useQuery({
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryKey: ["admin", "page-photos"],
     queryFn: () => fetchContentValue<PagePhotosMap>("page-photos", {}),
   });
   const links = useQuery({
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryKey: ["admin", "link-state"],
     queryFn: () => fetchContentValue<LinkStateMap>("link-state", {}),
   });
   const tags = useQuery({
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryKey: ["admin", "card-tags"],
     queryFn: () => fetchContentValue<CardTagsMap>("card-tags", {}),
   });
@@ -51,17 +61,19 @@ export function PagesAdmin() {
   const [uploading, setUploading] = useState("");
   const [activeGroup, setActiveGroup] = useState(PAGE_GROUPS[0].id);
 
+  useUnsavedChanges("pages", dirty, saveState === "saving" || Boolean(uploading));
+
   useEffect(() => {
-    if (texts.data) setTextMap(texts.data);
+    if (texts.data && !dirty) setTextMap(texts.data);
   }, [texts.data]);
   useEffect(() => {
-    if (photos.data) setPhotoMap(photos.data);
+    if (photos.data && !dirty) setPhotoMap(photos.data);
   }, [photos.data]);
   useEffect(() => {
-    if (links.data) setLinkMap(links.data);
+    if (links.data && !dirty) setLinkMap(links.data);
   }, [links.data]);
   useEffect(() => {
-    if (tags.data) setTagMap(tags.data);
+    if (tags.data && !dirty) setTagMap(tags.data);
   }, [tags.data]);
 
   const group = useMemo(
@@ -69,8 +81,7 @@ export function PagesAdmin() {
     [activeGroup],
   );
 
-  const loading =
-    texts.isLoading || photos.isLoading || links.isLoading || tags.isLoading;
+  const loading = texts.isLoading || photos.isLoading || links.isLoading || tags.isLoading;
 
   function touch() {
     setDirty(true);
@@ -114,22 +125,38 @@ export function PagesAdmin() {
     }
   }
 
+  if ([texts, photos, links, tags].some((query) => query.isError))
+    return (
+      <AdminLoadError
+        retry={() => {
+          void texts.refetch();
+          void photos.refetch();
+          void links.refetch();
+          void tags.refetch();
+        }}
+      />
+    );
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="admin-module-header flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold">Páginas &amp; Textos</h1>
           <p className="text-sm text-muted-foreground">
-            Textos, fotos, links de botões e tags das páginas públicas. Campos vazios
-            mantêm o texto padrão do site.
+            Textos, fotos, links de botões e tags das páginas públicas. Campos vazios mantêm o texto
+            padrão do site.
           </p>
         </div>
         <div className="flex items-center gap-3">
           {saveState === "saved" && (
-            <span className="text-sm text-muted-foreground">Salvo no site</span>
+            <span role="status" className="text-sm text-muted-foreground">
+              Salvo no site
+            </span>
           )}
-          {saveState === "error" && (
-            <span className="text-sm text-destructive">{errorMsg || "Erro ao salvar."}</span>
+          {errorMsg && (
+            <span role="alert" className="text-sm text-destructive">
+              {errorMsg || "Erro ao salvar."}
+            </span>
           )}
           <Button onClick={() => void handleSave()} disabled={!dirty || saveState === "saving"}>
             <Save className="mr-2 h-4 w-4" />
@@ -157,7 +184,7 @@ export function PagesAdmin() {
         <div className="space-y-6">
           <Card>
             <CardContent className="space-y-4 pt-6">
-              <div className="flex items-center justify-between">
+              <div className="admin-module-header flex items-center justify-between">
                 <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
                   Textos — {group.label}
                 </h2>
@@ -323,6 +350,7 @@ export function PagesAdmin() {
                       </div>
                       <div className="flex gap-2">
                         <Input
+                          aria-label="Nova tag e Enter"
                           placeholder="Nova tag e Enter"
                           onKeyDown={(e) => {
                             if (e.key !== "Enter") return;
@@ -337,9 +365,8 @@ export function PagesAdmin() {
                           type="button"
                           variant="outline"
                           onClick={(e) => {
-                            const input = (
-                              e.currentTarget.previousElementSibling as HTMLInputElement | null
-                            );
+                            const input = e.currentTarget
+                              .previousElementSibling as HTMLInputElement | null;
                             const value = input?.value.trim();
                             if (!value || !input) return;
                             update([...list, value]);

@@ -92,7 +92,9 @@ async function readRow(key: string): Promise<unknown> {
     .select("value")
     .eq("key", key)
     .maybeSingle();
-  if (error || !data) return undefined;
+  if (error)
+    throw new Error("Não foi possível ler o conteúdo. Confira a conexão e tente novamente.");
+  if (!data) return undefined;
   return data.value ?? undefined;
 }
 
@@ -346,7 +348,6 @@ export function normalizeParticipantImages(raw: unknown): ParticipantImage[] {
     .map((item, index) => ({ ...item, sortOrder: index }));
 }
 
-
 export interface EpisodeEmbed {
   thumbnail?: string;
   youtube?: string;
@@ -357,8 +358,25 @@ export interface EpisodeEmbed {
 
 export type EpisodeEmbeds = Record<string, EpisodeEmbed>;
 
+export interface ArtistAlbumMedia {
+  id: string;
+  image?: string;
+  video?: string;
+  alt?: string;
+  caption?: string;
+  credit?: string;
+  published?: boolean;
+  publishAt?: string;
+}
+
 /** Obra do portfólio do artista (mesma forma do modal público). */
 export interface ArtistPortfolioItem {
+  url?: string;
+  type?: "album";
+  media?: ArtistAlbumMedia[];
+  coverId?: string;
+  date?: string;
+  location?: string;
   id: string;
   publishAt?: string;
   published?: boolean;
@@ -370,6 +388,8 @@ export interface ArtistPortfolioItem {
 
 /** Rede/link do artista (mesma forma do modal público). */
 export interface ArtistLinkItem {
+  url?: string;
+  description?: string;
   id: string;
   title?: string;
   caption?: string;
@@ -385,6 +405,7 @@ export interface ArtistContactInfo {
 }
 
 export interface ArtistItem {
+  contentSource?: "artists";
   id: string;
   /** ISO; quando futuro, o artista só aparece ao público a partir dessa data. */
   publishAt?: string;
@@ -431,6 +452,7 @@ export function isBase64(value?: string): boolean {
 // ---------------------------------------------------------------------------
 
 export interface GalleryItem {
+  alt?: string;
   id: string;
   publishAt?: string;
   artistId?: string;

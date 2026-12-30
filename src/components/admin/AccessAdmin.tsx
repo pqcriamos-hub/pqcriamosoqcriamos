@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from "./workspace/EditingContext";
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,8 @@ export function AccessAdmin({
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("editor");
   const [busy, setBusy] = useState(false);
+
+  useUnsavedChanges("access", false, busy);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -196,7 +199,9 @@ export function AccessAdmin({
               <Loader2 className="h-4 w-4 animate-spin" /> Carregando acessos…
             </p>
           ) : error ? (
-            <p className="text-sm text-destructive">{error}</p>
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
           ) : rows.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nenhum papel registrado.</p>
           ) : (

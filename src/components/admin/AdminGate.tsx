@@ -1,3 +1,4 @@
+import { useAdminTheme } from "./workspace/useAdminTheme";
 import { useEffect, useState, type ReactNode } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,14 +12,16 @@ type GateState =
   | { status: "loading" }
   | { status: "anon" }
   | { status: "denied" }
+  | { status: "error" }
   | { status: "authorized"; email: string; userId: string; isAdmin: boolean };
 
 async function fetchRoles(userId: string): Promise<string[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("user_roles")
     .select("role")
     .eq("user_id", userId)
     .in("role", ["editor", "admin"]);
+  if (error) throw new Error("Não foi possível verificar suas permissões.");
   return (data ?? []).map((r) => r.role as string);
 }
 
@@ -32,6 +35,7 @@ export function AdminGate({
     signOut: () => Promise<void>;
   }) => ReactNode;
 }) {
+  useAdminTheme();
   const bootstrap = useServerFn(bootstrapEditor);
   const bootstrapStatus = useServerFn(getBootstrapStatus);
   const [state, setState] = useState<GateState>({ status: "loading" });
@@ -42,22 +46,26 @@ export function AdminGate({
   const [bootstrapAvailable, setBootstrapAvailable] = useState(false);
 
   const resolveSession = async () => {
-    const { data } = await supabase.auth.getSession();
-    const user = data.session?.user;
-    if (!user) {
-      setState({ status: "anon" });
-      return;
-    }
-    const roles = await fetchRoles(user.id);
-    if (roles.length > 0) {
-      setState({
-        status: "authorized",
-        email: user.email ?? "",
-        userId: user.id,
-        isAdmin: roles.includes("admin"),
-      });
-    } else {
-      setState({ status: "denied" });
+    try {
+      const { data } = await supabase.auth.getSession();
+      const user = data.session?.user;
+      if (!user) {
+        setState({ status: "anon" });
+        return;
+      }
+      const roles = await fetchRoles(user.id);
+      if (roles.length > 0) {
+        setState({
+          status: "authorized",
+          email: user.email ?? "",
+          userId: user.id,
+          isAdmin: roles.includes("admin"),
+        });
+      } else {
+        setState({ status: "denied" });
+      }
+    } catch {
+      setState({ status: "error" });
     }
   };
 
@@ -99,31 +107,41 @@ export function AdminGate({
     }
     setBusy(true);
     setMessage("Entrando…");
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error || !data.user) {
-      setMessage("E-mail ou senha inválidos.");
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error || !data.user) {
+        setMessage(
+          error?.status === 400
+            ? "E-mail ou senha inválidos."
+            : "Não foi possível entrar. Confira a conexão e tente novamente.",
+        );
+        setBusy(false);
+        return;
+      }
+      const roles = await fetchRoles(data.user.id);
+      if (roles.length === 0) {
+        await supabase.auth.signOut();
+        setMessage("Sem permissão editorial.");
+        setState({ status: "anon" });
+        setBusy(false);
+        return;
+      }
+      setMessage("");
+      setState({
+        status: "authorized",
+        email: data.user.email ?? "",
+        userId: data.user.id,
+        isAdmin: roles.includes("admin"),
+      });
       setBusy(false);
-      return;
-    }
-    const roles = await fetchRoles(data.user.id);
-    if (roles.length === 0) {
-      await supabase.auth.signOut();
-      setMessage("Sem permissão editorial.");
-      setState({ status: "anon" });
+    } catch {
+      setMessage("Não foi possível verificar o acesso. Tente novamente.");
+    } finally {
       setBusy(false);
-      return;
     }
-    setMessage("");
-    setState({
-      status: "authorized",
-      email: data.user.email ?? "",
-      userId: data.user.id,
-      isAdmin: roles.includes("admin"),
-    });
-    setBusy(false);
   };
 
   const onCreate = async () => {
@@ -163,6 +181,30 @@ export function AdminGate({
     );
   }
 
+  if (state.status === "error")
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6">
+        <Card>
+          <CardHeader>
+            <CardTitle>Não foi possível verificar seu acesso</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p role="alert" className="mb-4 text-sm">
+              Confira a conexão e tente novamente. Suas permissões não foram alteradas.
+            </p>
+            <Button
+              onClick={() => {
+                setState({ status: "loading" });
+                void resolveSession();
+              }}
+            >
+              Tentar novamente
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+
   if (state.status === "denied") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -194,6 +236,8 @@ export function AdminGate({
             <Label htmlFor="admin-gate-email">E-mail</Label>
             <Input
               id="admin-gate-email"
+              name="email"
+              spellCheck={false}
               type="email"
               autoComplete="email"
               value={email}
@@ -204,6 +248,7 @@ export function AdminGate({
             <Label htmlFor="admin-gate-password">Senha</Label>
             <Input
               id="admin-gate-password"
+              name="password"
               type="password"
               autoComplete="current-password"
               value={password}
@@ -213,7 +258,11 @@ export function AdminGate({
               }}
             />
           </div>
-          {message ? <p className="text-sm text-muted-foreground">{message}</p> : null}
+          {message ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {message}
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => void onLogin()} disabled={busy}>
               Entrar
@@ -226,8 +275,8 @@ export function AdminGate({
           </div>
           {!bootstrapAvailable ? (
             <p className="text-xs text-muted-foreground">
-              Funções de criação automática de editor estão indisponíveis neste
-              ambiente. Use uma conta de editor existente.
+              Funções de criação automática de editor estão indisponíveis neste ambiente. Use uma
+              conta de editor existente.
             </p>
           ) : null}
         </CardContent>

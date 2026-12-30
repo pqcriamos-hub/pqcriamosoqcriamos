@@ -1,3 +1,6 @@
+import { AdminField as Field } from "./workspace/AdminField";
+import { useUnsavedChanges } from "./workspace/EditingContext";
+import { AdminLoadError } from "./workspace/AdminLoadError";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -49,15 +52,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  ArrowDown,
-  ArrowUp,
-  Copy,
-  ExternalLink,
-  Pencil,
-  Plus,
-  Trash2,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, ExternalLink, Pencil, Plus, Trash2 } from "lucide-react";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -87,7 +82,9 @@ function emptyCard(order: number): SupportCard {
 }
 
 export function ApoioAdmin() {
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryKey: ["admin", "support-content"],
     queryFn: () => fetchContentValue<SupportContent>("support-content", EMPTY),
   });
@@ -103,8 +100,10 @@ export function ApoioAdmin() {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
+  useUnsavedChanges("ApoioAdmin", dirty || Boolean(editing), saveState === "saving" || uploading);
+
   useEffect(() => {
-    if (data) {
+    if (data && !dirty) {
       setContent({ fronts: data.fronts || [], partners: data.partners || [] });
       setDirty(false);
     }
@@ -119,7 +118,9 @@ export function ApoioAdmin() {
       if (statusFilter === "draft" && isPublished(c)) return false;
       if (!q) return true;
       return [c.title, c.subtitle, c.meta, ...(c.tags || [])].some((f) =>
-        String(f || "").toLowerCase().includes(q),
+        String(f || "")
+          .toLowerCase()
+          .includes(q),
       );
     });
   }, [list, search, statusFilter]);
@@ -219,45 +220,78 @@ export function ApoioAdmin() {
     }
   };
 
+  if (isError) return <AdminLoadError retry={() => void refetch()} />;
   if (isLoading) return <p className="text-sm text-muted-foreground">Carregando apoio…</p>;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="admin-module-header flex items-center justify-between">
         <h2 className="text-lg font-semibold">Apoio</h2>
         <div className="flex items-center gap-2">
           {dirty ? <span className="text-xs text-amber-600">Alterações não salvas</span> : null}
-          {saveState === "saving" ? <span className="text-xs text-muted-foreground">Salvando…</span> : null}
+          {saveState === "saving" ? (
+            <span className="text-xs text-muted-foreground">Salvando…</span>
+          ) : null}
           {saveState === "saved" ? <span className="text-xs text-green-600">Salvo</span> : null}
-          {saveState === "error" ? <span className="text-xs text-destructive">Erro ao salvar</span> : null}
-          <Button size="sm" onClick={() => void saveAll()} disabled={!dirty || saveState === "saving"}>
+          {saveState === "error" ? (
+            <span className="text-xs text-destructive">Erro ao salvar</span>
+          ) : null}
+          <Button
+            size="sm"
+            onClick={() => void saveAll()}
+            disabled={!dirty || saveState === "saving"}
+          >
             Salvar alterações
           </Button>
         </div>
       </div>
 
-      {errorMsg ? <p className="text-sm text-destructive">{errorMsg}</p> : null}
+      {errorMsg ? (
+        <p role="alert" className="text-sm text-destructive">
+          {errorMsg}
+        </p>
+      ) : null}
 
       <div className="flex gap-2">
-        <Button size="sm" variant={section === "fronts" ? "default" : "outline"}
-          onClick={() => { setSection("fronts"); setEditing(null); }}>
+        <Button
+          size="sm"
+          variant={section === "fronts" ? "default" : "outline"}
+          onClick={() => {
+            if (editing && !window.confirm("Descartar a edição aberta e mudar de grupo?")) return;
+            setSection("fronts");
+            setEditing(null);
+          }}
+        >
           Frentes de apoio
         </Button>
-        <Button size="sm" variant={section === "partners" ? "default" : "outline"}
-          onClick={() => { setSection("partners"); setEditing(null); }}>
+        <Button
+          size="sm"
+          variant={section === "partners" ? "default" : "outline"}
+          onClick={() => {
+            if (editing && !window.confirm("Descartar a edição aberta e mudar de grupo?")) return;
+            setSection("partners");
+            setEditing(null);
+          }}
+        >
           Apoiadores e parceiros
         </Button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Input
+          aria-label="Buscar por título, subtítulo ou tag…"
           placeholder="Buscar por título, subtítulo ou tag…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="max-w-xs"
         />
-        <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}>
-          <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+        <Select
+          value={statusFilter}
+          onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}
+        >
+          <SelectTrigger className="w-40">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Todos</SelectItem>
             <SelectItem value="published">Publicados</SelectItem>
@@ -293,7 +327,9 @@ export function ApoioAdmin() {
                     <TableCell>
                       <div className="font-medium">{c.title || "(sem título)"}</div>
                       {isBase64(c.image) ? (
-                        <Badge variant="outline" className="mt-1 text-amber-600">base64 legado</Badge>
+                        <Badge variant="outline" className="mt-1 text-amber-600">
+                          base64 legado
+                        </Badge>
                       ) : null}
                     </TableCell>
                     <TableCell>{c.meta}</TableCell>
@@ -306,15 +342,61 @@ export function ApoioAdmin() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
-                        <Button size="icon" variant="ghost" onClick={() => move(c.id, -1)} title="Subir"><ArrowUp className="h-4 w-4" /></Button>
-                        <Button size="icon" variant="ghost" onClick={() => move(c.id, 1)} title="Descer"><ArrowDown className="h-4 w-4" /></Button>
-                        <Button size="icon" variant="ghost" onClick={() => setEditing(structuredCloneCard(c))} title="Editar"><Pencil className="h-4 w-4" /></Button>
-                        <Button size="icon" variant="ghost" onClick={() => duplicate(c.id)} title="Duplicar"><Copy className="h-4 w-4" /></Button>
-                        <a href="/apoio" target="_blank" rel="noreferrer"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-muted" title="Ver no site">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => move(c.id, -1)}
+                          aria-label="Subir"
+                          title="Subir"
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => move(c.id, 1)}
+                          aria-label="Descer"
+                          title="Descer"
+                        >
+                          <ArrowDown className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => setEditing(structuredCloneCard(c))}
+                          aria-label="Editar"
+                          title="Editar"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => duplicate(c.id)}
+                          aria-label="Duplicar"
+                          title="Duplicar"
+                        >
+                          <Copy className="h-4 w-4" />
+                        </Button>
+                        <a
+                          href="/apoio"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-muted"
+                          aria-label="Ver no site"
+                          title="Ver no site"
+                        >
                           <ExternalLink className="h-4 w-4" />
                         </a>
-                        <Button size="icon" variant="ghost" onClick={() => setConfirmId(c.id)} title="Remover"><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => setConfirmId(c.id)}
+                          aria-label="Remover"
+                          title="Remover"
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -332,7 +414,14 @@ export function ApoioAdmin() {
           onChange={setEditing}
           onUploadMain={onUploadMain}
           onUploadGallery={onUploadGallery}
-          onCancel={() => setEditing(null)}
+          onCancel={() => {
+            if (
+              window.confirm(
+                "Descartar a edição deste formulário? As alterações aplicadas à lista serão mantidas.",
+              )
+            )
+              setEditing(null);
+          }}
           onApply={applyEditor}
         />
       ) : null}
@@ -344,12 +433,15 @@ export function ApoioAdmin() {
           <AlertDialogHeader>
             <AlertDialogTitle>Remover card?</AlertDialogTitle>
             <AlertDialogDescription>
-              Esta ação remove o card da lista. Clique em "Salvar alterações" para confirmar no site.
+              Esta ação remove o card da lista. Clique em "Salvar alterações" para confirmar no
+              site.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={() => confirmId && remove(confirmId)}>Remover</AlertDialogAction>
+            <AlertDialogAction onClick={() => confirmId && remove(confirmId)}>
+              Remover
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -358,13 +450,15 @@ export function ApoioAdmin() {
 }
 
 /**
- * BLOCO 38D — Doação / Apoio flutuante.
+ * BLOCO 38D — Botão de doação.
  * Chave pública `donation-widget`: todo o conteúdo é público por natureza, logo
  * não existe contraparte "-admin". A chave Pix só aparece no site quando
  * "Mostrar Pix" está ligado.
  */
 function DonationAdmin() {
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryKey: ["admin", "donation-widget"],
     queryFn: () => fetchContentValue<DonationWidget>("donation-widget", DONATION_DEFAULTS),
   });
@@ -375,8 +469,10 @@ function DonationAdmin() {
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
 
+  useUnsavedChanges("donation", dirty, state === "saving" || uploading);
+
   useEffect(() => {
-    if (data) {
+    if (data && !dirty) {
       setValue({ ...DONATION_DEFAULTS, ...data });
       setDirty(false);
     }
@@ -415,22 +511,25 @@ function DonationAdmin() {
     }
   };
 
-  if (isLoading) return null;
+  if (isError) return <AdminLoadError retry={() => void refetch()} />;
+  if (isLoading) return <p role="status">Carregando doações…</p>;
 
   return (
     <Card>
       <CardContent className="space-y-5 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-semibold">Doação / Apoio flutuante</h3>
+            <h3 className="text-base font-semibold">Botão de doação</h3>
             <p className="text-xs text-muted-foreground">
-              Botão fixo no site público com modal de apoio. Oculto no modo edição, na grade
-              modular e no /pqoqadmin.
+              Salvamento independente da lista de apoio. Botão fixo no site público, oculto no modo
+              edição e na grade modular e no /pqoqadmin.
             </p>
           </div>
           <div className="flex items-center gap-2">
             {dirty ? <span className="text-xs text-amber-600">Alterações não salvas</span> : null}
-            {state === "saving" ? <span className="text-xs text-muted-foreground">Salvando…</span> : null}
+            {state === "saving" ? (
+              <span className="text-xs text-muted-foreground">Salvando…</span>
+            ) : null}
             {state === "saved" ? <span className="text-xs text-green-600">Salvo</span> : null}
             <Button size="sm" onClick={() => void save()} disabled={!dirty || state === "saving"}>
               Salvar doação
@@ -441,8 +540,11 @@ function DonationAdmin() {
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={value.enabled}
-            onChange={(e) => set({ enabled: e.target.checked })} />
+          <input
+            type="checkbox"
+            checked={value.enabled}
+            onChange={(e) => set({ enabled: e.target.checked })}
+          />
           Exibir o botão flutuante no site
         </label>
 
@@ -457,7 +559,10 @@ function DonationAdmin() {
             <Input value={value.subtitle} onChange={(e) => set({ subtitle: e.target.value })} />
           </Field>
           <Field label="Rótulo do botão de ação">
-            <Input value={value.buttonLabel} onChange={(e) => set({ buttonLabel: e.target.value })} />
+            <Input
+              value={value.buttonLabel}
+              onChange={(e) => set({ buttonLabel: e.target.value })}
+            />
           </Field>
         </div>
 
@@ -466,8 +571,11 @@ function DonationAdmin() {
         </Field>
 
         <Field label="Link do botão de ação (https://…)">
-          <Input value={value.buttonHref} onChange={(e) => set({ buttonHref: e.target.value })}
-            className={isValidUrl(value.buttonHref) ? "" : "border-destructive"} />
+          <Input
+            value={value.buttonHref}
+            onChange={(e) => set({ buttonHref: e.target.value })}
+            className={isValidUrl(value.buttonHref) ? "" : "border-destructive"}
+          />
           {isValidUrl(value.buttonHref) ? null : (
             <span className="text-xs text-destructive">URL inválida (use http/https).</span>
           )}
@@ -475,20 +583,26 @@ function DonationAdmin() {
 
         <div className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
           <Field label="Financiamento contínuo — rótulo (ex.: Apoie todo mês)">
-            <Input value={value.recurringLabel}
-              onChange={(e) => set({ recurringLabel: e.target.value })} />
+            <Input
+              value={value.recurringLabel}
+              onChange={(e) => set({ recurringLabel: e.target.value })}
+            />
           </Field>
           <Field label="Link (Catarse, Apoia.se, Benfeitoria…)">
-            <Input value={value.recurringHref}
+            <Input
+              value={value.recurringHref}
               onChange={(e) => set({ recurringHref: e.target.value })}
-              className={isValidUrl(value.recurringHref) ? "" : "border-destructive"} />
+              className={isValidUrl(value.recurringHref) ? "" : "border-destructive"}
+            />
             {isValidUrl(value.recurringHref) ? null : (
               <span className="text-xs text-destructive">URL inválida (use http/https).</span>
             )}
           </Field>
           <Field label="Onde exibir o botão">
             <Select value={value.showOn} onValueChange={(v) => set({ showOn: v as "all" | "key" })}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todas as páginas</SelectItem>
                 <SelectItem value="key">Só Home, Apoio e Episódios</SelectItem>
@@ -496,7 +610,11 @@ function DonationAdmin() {
             </Select>
           </Field>
         </div>
-        {value.enabled && !value.text && !value.buttonHref && !value.pixKey && !value.recurringHref ? (
+        {value.enabled &&
+        !value.text &&
+        !value.buttonHref &&
+        !value.pixKey &&
+        !value.recurringHref ? (
           <p className="text-xs text-amber-600">
             O botão está ligado, mas o modal ainda não tem texto, link nem Pix.
           </p>
@@ -504,20 +622,29 @@ function DonationAdmin() {
 
         <div className="space-y-3 border-t border-border pt-4">
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={value.showPix}
-              onChange={(e) => set({ showPix: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={value.showPix}
+              onChange={(e) => set({ showPix: e.target.checked })}
+            />
             Mostrar chave Pix e QR Code no modal
           </label>
           <Field label="Chave Pix (opcional)">
             <Input value={value.pixKey} onChange={(e) => set({ pixKey: e.target.value })} />
           </Field>
           <Field label="QR Code (upload de imagem)">
-            <input type="file" accept="image/*" disabled={uploading}
-              onChange={(e) => e.target.files?.[0] && void uploadQr(e.target.files[0])} />
+            <input
+              type="file"
+              accept="image/*"
+              disabled={uploading}
+              onChange={(e) => e.target.files?.[0] && void uploadQr(e.target.files[0])}
+            />
             {value.qrImage ? (
               <div className="mt-2 flex items-center gap-2">
                 <img src={value.qrImage} alt="" className="h-24 w-24 rounded object-contain" />
-                <Button size="sm" variant="outline" onClick={() => set({ qrImage: "" })}>Remover</Button>
+                <Button size="sm" variant="outline" onClick={() => set({ qrImage: "" })}>
+                  Remover
+                </Button>
               </div>
             ) : null}
           </Field>
@@ -528,8 +655,13 @@ function DonationAdmin() {
             <Input value={value.shareText} onChange={(e) => set({ shareText: e.target.value })} />
           </Field>
           <Field label="Posição na tela">
-            <Select value={value.position} onValueChange={(v) => set({ position: v as "left" | "right" })}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+            <Select
+              value={value.position}
+              onValueChange={(v) => set({ position: v as "left" | "right" })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 <SelectItem value="left">Inferior esquerdo (recomendado)</SelectItem>
                 <SelectItem value="right">Inferior direito</SelectItem>
@@ -539,8 +671,11 @@ function DonationAdmin() {
         </div>
 
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={value.animate}
-            onChange={(e) => set({ animate: e.target.checked })} />
+          <input
+            type="checkbox"
+            checked={value.animate}
+            onChange={(e) => set({ animate: e.target.checked })}
+          />
           Animação de pulsação (desligada automaticamente para quem prefere menos movimento)
         </label>
       </CardContent>
@@ -581,40 +716,96 @@ function SupportEditor({
   const gallery = value.gallery || [];
 
   const setPair = (kind: "links" | "docs", id: string, patch: Partial<LinkPair>) =>
-    set({ [kind]: (value[kind] || []).map((p) => (p.id === id ? { ...p, ...patch } : p)) } as Partial<SupportCard>);
+    set({
+      [kind]: (value[kind] || []).map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    } as Partial<SupportCard>);
   const addPair = (kind: "links" | "docs") =>
-    set({ [kind]: [...(value[kind] || []), { id: genId(kind), label: "", href: "" }] } as Partial<SupportCard>);
+    set({
+      [kind]: [...(value[kind] || []), { id: genId(kind), label: "", href: "" }],
+    } as Partial<SupportCard>);
   const removePair = (kind: "links" | "docs", id: string) =>
     set({ [kind]: (value[kind] || []).filter((p) => p.id !== id) } as Partial<SupportCard>);
 
   return (
     <Card>
       <CardContent className="space-y-5 p-6">
-        <h3 className="text-base font-semibold">{value.title ? `Editar: ${value.title}` : "Novo card"}</h3>
+        <h3 className="text-base font-semibold">
+          {value.title ? `Editar: ${value.title}` : "Novo card"}
+        </h3>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Título"><Input value={value.title || ""} onChange={(e) => set({ title: e.target.value })} /></Field>
-          <Field label="Slug"><Input value={value.slug || ""} onChange={(e) => set({ slug: e.target.value })} /></Field>
-          <Field label="Subtítulo"><Input value={value.subtitle || ""} onChange={(e) => set({ subtitle: e.target.value })} /></Field>
-          <Field label="Meta"><Input value={value.meta || ""} onChange={(e) => set({ meta: e.target.value })} /></Field>
+          <Field label="Título">
+            <Input value={value.title || ""} onChange={(e) => set({ title: e.target.value })} />
+          </Field>
+          <Field label="Slug">
+            <Input value={value.slug || ""} onChange={(e) => set({ slug: e.target.value })} />
+          </Field>
+          <Field label="Subtítulo">
+            <Input
+              value={value.subtitle || ""}
+              onChange={(e) => set({ subtitle: e.target.value })}
+            />
+          </Field>
+          <Field label="Meta">
+            <Input value={value.meta || ""} onChange={(e) => set({ meta: e.target.value })} />
+          </Field>
         </div>
-        <Field label="Descrição curta"><Textarea value={value.description || ""} onChange={(e) => set({ description: e.target.value })} /></Field>
-        <Field label="Texto completo"><Textarea value={value.fullText || ""} onChange={(e) => set({ fullText: e.target.value })} /></Field>
+        <Field label="Descrição curta">
+          <Textarea
+            value={value.description || ""}
+            onChange={(e) => set({ description: e.target.value })}
+          />
+        </Field>
+        <Field label="Texto completo">
+          <Textarea
+            value={value.fullText || ""}
+            onChange={(e) => set({ fullText: e.target.value })}
+          />
+        </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Relação com o PQOQ"><Textarea value={value.relation || ""} onChange={(e) => set({ relation: e.target.value })} /></Field>
-          <Field label="Contato"><Textarea value={value.contact || ""} onChange={(e) => set({ contact: e.target.value })} /></Field>
+          <Field label="Relação com o PQOQ">
+            <Textarea
+              value={value.relation || ""}
+              onChange={(e) => set({ relation: e.target.value })}
+            />
+          </Field>
+          <Field label="Contato">
+            <Textarea
+              value={value.contact || ""}
+              onChange={(e) => set({ contact: e.target.value })}
+            />
+          </Field>
         </div>
-        <Field label="Localização / mapa"><Input value={value.location || ""} onChange={(e) => set({ location: e.target.value })} /></Field>
+        <Field label="Localização / mapa">
+          <Input value={value.location || ""} onChange={(e) => set({ location: e.target.value })} />
+        </Field>
         <Field label="Tags (vírgula)">
-          <Input value={(value.tags || []).join(", ")}
-            onChange={(e) => set({ tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })} />
+          <Input
+            value={(value.tags || []).join(", ")}
+            onChange={(e) =>
+              set({
+                tags: e.target.value
+                  .split(",")
+                  .map((t) => t.trim())
+                  .filter(Boolean),
+              })
+            }
+          />
         </Field>
         <Field label="Imagem / logo (upload)">
-          <input type="file" accept="image/*" disabled={uploading}
-            onChange={(e) => e.target.files?.[0] && onUploadMain(e.target.files[0])} />
+          <input
+            type="file"
+            accept="image/*"
+            disabled={uploading}
+            onChange={(e) => e.target.files?.[0] && onUploadMain(e.target.files[0])}
+          />
           {value.image ? (
             <div className="mt-2 flex items-center gap-2">
               <img src={value.image} alt="" className="h-16 w-24 rounded object-cover" />
-              {isBase64(value.image) ? <Badge variant="outline" className="text-amber-600">base64 legado</Badge> : null}
+              {isBase64(value.image) ? (
+                <Badge variant="outline" className="text-amber-600">
+                  base64 legado
+                </Badge>
+              ) : null}
             </div>
           ) : null}
         </Field>
@@ -630,18 +821,36 @@ function SupportEditor({
         ) : null}
 
         {/* Links */}
-        <PairEditor kind="links" title="Links oficiais" pairs={links}
-          onAdd={() => addPair("links")} onSet={(id, p) => setPair("links", id, p)} onRemove={(id) => removePair("links", id)} />
+        <PairEditor
+          kind="links"
+          aria-label="Links oficiais"
+          title="Links oficiais"
+          pairs={links}
+          onAdd={() => addPair("links")}
+          onSet={(id, p) => setPair("links", id, p)}
+          onRemove={(id) => removePair("links", id)}
+        />
         {/* Docs */}
-        <PairEditor kind="docs" title="Documentos / anexos" pairs={docs}
-          onAdd={() => addPair("docs")} onSet={(id, p) => setPair("docs", id, p)} onRemove={(id) => removePair("docs", id)} />
+        <PairEditor
+          kind="docs"
+          aria-label="Documentos / anexos"
+          title="Documentos / anexos"
+          pairs={docs}
+          onAdd={() => addPair("docs")}
+          onSet={(id, p) => setPair("docs", id, p)}
+          onRemove={(id) => removePair("docs", id)}
+        />
 
         {/* Gallery */}
         <div className="space-y-2 border-t border-border pt-4">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-semibold">Galeria interna</h4>
-            <input type="file" accept="image/*" disabled={uploading}
-              onChange={(e) => e.target.files?.[0] && onUploadGallery(e.target.files[0])} />
+            <input
+              type="file"
+              accept="image/*"
+              disabled={uploading}
+              onChange={(e) => e.target.files?.[0] && onUploadGallery(e.target.files[0])}
+            />
           </div>
           {gallery.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nenhuma imagem.</p>
@@ -651,23 +860,46 @@ function SupportEditor({
                 <div key={`${url}-${i}`} className="relative">
                   <img src={url} alt="" className="h-20 w-28 rounded object-cover" />
                   {isBase64(url) ? (
-                    <Badge variant="outline" className="absolute left-1 top-1 text-amber-600">base64</Badge>
+                    <Badge variant="outline" className="absolute left-1 top-1 text-amber-600">
+                      base64
+                    </Badge>
                   ) : null}
                   <div className="mt-1 flex justify-center gap-1">
-                    <Button size="icon" variant="ghost" disabled={i === 0}
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      disabled={i === 0}
                       onClick={() => {
                         const next = [...gallery];
                         [next[i - 1], next[i]] = [next[i], next[i - 1]];
                         set({ gallery: next });
-                      }} title="Subir"><ArrowUp className="h-4 w-4" /></Button>
-                    <Button size="icon" variant="ghost" disabled={i === gallery.length - 1}
+                      }}
+                      aria-label="Subir"
+                      title="Subir"
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      disabled={i === gallery.length - 1}
                       onClick={() => {
                         const next = [...gallery];
                         [next[i + 1], next[i]] = [next[i], next[i + 1]];
                         set({ gallery: next });
-                      }} title="Descer"><ArrowDown className="h-4 w-4" /></Button>
-                    <Button size="icon" variant="ghost"
-                      onClick={() => set({ gallery: gallery.filter((_, j) => j !== i) })} title="Remover">
+                      }}
+                      aria-label="Descer"
+                      title="Descer"
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => set({ gallery: gallery.filter((_, j) => j !== i) })}
+                      aria-label="Remover"
+                      title="Remover"
+                    >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </div>
@@ -678,14 +910,24 @@ function SupportEditor({
         </div>
 
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={value.published !== false}
-            onChange={(e) => set({ published: e.target.checked })} />
+          <input
+            type="checkbox"
+            checked={value.published !== false}
+            onChange={(e) => set({ published: e.target.checked })}
+          />
           Publicado
         </label>
 
         <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel}>Cancelar</Button>
-          <Button onClick={onApply} disabled={uploading}>Aplicar</Button>
+          <Button variant="outline" onClick={onCancel}>
+            Cancelar
+          </Button>
+          <p className="mr-auto text-xs text-muted-foreground">
+            Depois de aplicar, salve as alterações da lista para atualizar o site.
+          </p>
+          <Button onClick={onApply} disabled={uploading}>
+            Aplicar à lista
+          </Button>
         </div>
       </CardContent>
     </Card>
@@ -723,15 +965,30 @@ function PairEditor({
           const invalid = !isValidUrl(p.href);
           return (
             <div key={pid} className="flex flex-wrap items-start gap-2">
-              <Input className="max-w-[200px]" placeholder="Rótulo" value={p.label || ""}
-                onChange={(e) => onSet(pid, { label: e.target.value })} />
+              <Input
+                aria-label="Rótulo"
+                className="max-w-[200px]"
+                placeholder="Rótulo"
+                value={p.label || ""}
+                onChange={(e) => onSet(pid, { label: e.target.value })}
+              />
               <div className="flex-1 space-y-1">
-                <Input placeholder="https://…" value={p.href || ""}
+                <Input
+                  aria-label="https://…"
+                  placeholder="https://…"
+                  value={p.href || ""}
                   onChange={(e) => onSet(pid, { href: e.target.value })}
-                  className={invalid ? "border-destructive" : ""} />
+                  className={invalid ? "border-destructive" : ""}
+                />
                 {invalid ? <span className="text-xs text-destructive">URL inválida</span> : null}
               </div>
-              <Button size="icon" variant="ghost" onClick={() => onRemove(pid)} title="Remover">
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={() => onRemove(pid)}
+                aria-label="Remover"
+                title="Remover"
+              >
                 <Trash2 className="h-4 w-4 text-destructive" />
               </Button>
             </div>
@@ -742,14 +999,6 @@ function PairEditor({
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs">{label}</Label>
-      {children}
-    </div>
-  );
-}
 /**
  * BLOCO 38C — Controles de enquadramento. Prévia usa exatamente as mesmas
  * regras de background aplicadas no site público (position em % + size com zoom).
@@ -787,16 +1036,32 @@ function FocalPointEditor({
       />
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label={`Horizontal (${x}%)`}>
-          <input type="range" min={0} max={100} value={x}
-            onChange={(e) => onChange({ x: Number(e.target.value), y, zoom })} />
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={x}
+            onChange={(e) => onChange({ x: Number(e.target.value), y, zoom })}
+          />
         </Field>
         <Field label={`Vertical (${y}%)`}>
-          <input type="range" min={0} max={100} value={y}
-            onChange={(e) => onChange({ x, y: Number(e.target.value), zoom })} />
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={y}
+            onChange={(e) => onChange({ x, y: Number(e.target.value), zoom })}
+          />
         </Field>
         <Field label={`Zoom (${zoom.toFixed(2)}x)`}>
-          <input type="range" min={1} max={3} step={0.05} value={zoom}
-            onChange={(e) => onChange({ x, y, zoom: Number(e.target.value) })} />
+          <input
+            type="range"
+            min={1}
+            max={3}
+            step={0.05}
+            value={zoom}
+            onChange={(e) => onChange({ x, y, zoom: Number(e.target.value) })}
+          />
         </Field>
       </div>
       <p className="text-xs text-muted-foreground">

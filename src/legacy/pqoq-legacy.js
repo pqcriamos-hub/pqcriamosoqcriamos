@@ -1117,7 +1117,7 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
   function ensureArtistModal() {
     if (document.getElementById("artist-modal")) return;
     document.body.insertAdjacentHTML("beforeend", `
-      <div class="modal" id="artist-modal" aria-hidden="true">
+      <div class="modal" id="artist-modal" role="dialog" aria-modal="true" aria-labelledby="artist-modal-title" aria-hidden="true">
         <div class="modal-panel">
           <div class="modal-head">
             <h2 id="artist-modal-title">Artista</h2>
@@ -1160,13 +1160,20 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
     if (!modal) return;
     modal.classList.add("is-open");
     modal.setAttribute("aria-hidden", "false");
+    if (id === "artist-modal") {
+      modal._returnFocus = document.activeElement;
+      modal.querySelector("[data-close-modal]")?.focus();
+    }
   }
 
   function closeModals() {
+    const artistModal = document.getElementById("artist-modal");
+    const returnFocus = artistModal?.classList.contains("is-open") ? artistModal._returnFocus : null;
     document.querySelectorAll(".modal").forEach((modal) => {
       modal.classList.remove("is-open");
       modal.setAttribute("aria-hidden", "true");
     });
+    returnFocus?.focus();
   }
 
   function activeArtistTab() {
@@ -1198,12 +1205,14 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
   }
 
   function portfolioItemCard(artist, item, index) {
+    if (item.type === "album") return portfolioAlbumCard(artist, item);
+
     const imageStyle = item.image ? ` style="background-image:url('${item.image}')"` : "";
     const title = item.title || `Obra ${index + 1}`;
-    const caption = item.caption || "Legenda editável da obra.";
-    const link = item.url || "";
+    const caption = item.caption || "";
+    const link = item.link || item.url || "";
     return `
-      <article class="portfolio-tile" data-portfolio-item="${item.id}" data-artist-id="${artist.id}">
+      <article class="portfolio-tile${item.image ? "" : " portfolio-text-only"}" data-portfolio-item="${item.id}" data-artist-id="${artist.id}">
         <label class="portfolio-image"${imageStyle}>
           <span>${item.image ? "" : "Imagem"}</span>
           <input class="admin-only" type="file" accept="image/*" data-portfolio-image="${artist.id}" data-item-id="${item.id}" aria-label="Enviar imagem de ${escapeHtml(title)}">
@@ -1224,13 +1233,40 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
     `;
   }
 
+  function portfolioAlbumCard(artist, album) {
+    const media = (Array.isArray(album.media) ? album.media : []).filter(m => isOwnerEditing() || isPublicLive(m));
+    const photos = media.filter(m => m.image);
+    const cover = photos.find(m => m.id === album.coverId) || photos[0];
+    const title = escapeHtml(album.title || "Álbum");
+    const safeUrl = value => { try { const u = new URL(value, location.origin); return ["http:", "https:"].includes(u.protocol) ? escapeHtml(u.href) : ""; } catch { return ""; } };
+    return `<details class="portfolio-album">
+      <summary>${cover ? `<img class="album-cover" src="${safeUrl(cover.image)}" alt="${escapeHtml(cover.alt || album.title || 'Capa do álbum')}" loading="lazy">` : ""}
+        <span class="pill">Álbum · ${media.length} arquivo${media.length === 1 ? "" : "s"}</span>
+        <h3>${title}</h3><span class="album-open-label">Abrir / fechar álbum</span>
+      </summary>
+      <div class="album-body">
+        ${album.caption ? `<p>${escapeHtml(album.caption)}</p>` : ""}
+        ${album.date || album.location ? `<p class="album-meta">${escapeHtml([album.date, album.location].filter(Boolean).join(" · "))}</p>` : ""}
+        <div class="portfolio-masonry album-media">
+        ${media.map((m, i) => m.video ? `<figure><video controls preload="metadata" src="${safeUrl(m.video)}" aria-label="${escapeHtml(m.alt || title)}"></video><figcaption>${escapeHtml(m.caption || "Registro em vídeo")}${m.credit ? `<br>Foto/vídeo: ${escapeHtml(m.credit)}` : ""}</figcaption></figure>` : m.image ? `<figure class="portfolio-tile" data-credit="${escapeHtml(m.credit || "")}" data-portfolio-item="${escapeHtml(m.id)}">
+          <div class="portfolio-image" style="background-image:url('${safeUrl(m.image)}')">
+            <img class="album-photo" src="${safeUrl(m.image)}" alt="${escapeHtml(m.alt || m.caption || album.title || 'Foto do álbum')}" loading="lazy">
+            <button type="button" class="portfolio-zoom" data-open-portfolio-lightbox="${escapeHtml(m.id)}" aria-label="Ampliar foto ${i + 1} de ${title}"></button>
+          </div>
+          <figcaption><span data-portfolio-field="title">${escapeHtml(album.title || "")}</span><p data-portfolio-field="caption">${escapeHtml(m.caption || "")}</p>${m.credit ? `<span>Foto: ${escapeHtml(m.credit)}</span>` : ""}</figcaption>
+        </figure>` : "").join("") || '<p>Este álbum ainda não tem arquivos publicados.</p>'}
+        </div>
+      </div>
+    </details>`;
+  }
+
   function linkItemCard(artist, item, index) {
     const imageStyle = item.image ? ` style="background-image:url('${item.image}')"` : "";
     const title = item.title || `Link ${index + 1}`;
-    const description = item.description || "Descrição editável do link, rede ou referência.";
-    const url = item.url || "";
+    const description = item.caption ?? item.description ?? "";
+    const url = item.href || item.url || "";
     return `
-      <article class="link-tile" data-link-item="${item.id}" data-artist-id="${artist.id}">
+      <article class="link-tile${item.image ? "" : " link-text-only"}" data-link-item="${item.id}" data-artist-id="${artist.id}">
         <label class="link-image"${imageStyle}>
           <span>${item.image ? "" : "Imagem"}</span>
           <input class="admin-only" type="file" accept="image/*" data-link-image="${artist.id}" data-item-id="${item.id}" aria-label="Enviar imagem do link ${escapeHtml(title)}">
@@ -1283,15 +1319,15 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
     contactPanel.innerHTML = `
       ${renderArtistRichBlock(artist, "contact", "observações de contato")}
       <div class="contact-board">
-        <article>
+        <article${!artist.contactInfo.email && !isOwnerEditing() ? ' hidden' : ''}>
           <span>Email</span>
           ${artist.contactInfo.email ? `<a href="mailto:${escapeHtml(artist.contactInfo.email)}">${escapeHtml(artist.contactInfo.email)}</a>` : "<strong>Email ainda não informado</strong>"}
         </article>
-        <article>
+        <article${!artist.contactInfo.phone && !isOwnerEditing() ? ' hidden' : ''}>
           <span>Contato</span>
           <strong>${escapeHtml(artist.contactInfo.phone || "Contato ainda não informado")}</strong>
         </article>
-        <article>
+        <article${!artist.contactInfo.link && !isOwnerEditing() ? ' hidden' : ''}>
           <span>Link principal</span>
           ${artist.contactInfo.link ? `<a href="${escapeHtml(artist.contactInfo.link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(artist.contactInfo.link)}</a>` : "<strong>Link ainda não informado</strong>"}
         </article>
@@ -1705,7 +1741,10 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
   function applyEditableContent() {
     ensureTextKeys();
     const data = getState("editable-content", {});
+    const canonicalArtists = new Set(artists().filter(artist => artist.contentSource === "artists").map(artist => artist.id));
     editableTextNodes().forEach((element) => {
+      // Once edited in the CMS, artist fields come from artists, not stale DOM-order text overrides.
+      if (canonicalArtists.has(element.dataset.artistId) && element.matches("[data-artist-field], [data-artist-modal-field], [data-portfolio-field], [data-link-item-field]")) return;
       const key = element.dataset.textKey;
       const stable = stableTextKey(element);
       const value = (stable && data[stable]) || (key && data[key]) || "";
@@ -1752,7 +1791,7 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
     const itemId = input.dataset.itemId;
     saveArtistMutation(artistId, (artist) => {
       const item = artist.portfolioItems.find((entry) => entry.id === itemId);
-      if (item) item.url = input.value.trim();
+      if (item) { item.url = input.value.trim(); item.link = item.url; }
     });
   }
 
@@ -1764,6 +1803,7 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
       const item = artist.linkItems.find((entry) => entry.id === itemId);
       if (!item || !field) return;
       item[field] = field === "description" ? target.innerHTML : target.textContent.trim();
+      if (field === "description") item.caption = target.innerHTML;
     });
   }
 
@@ -1772,7 +1812,7 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
     const itemId = input.dataset.itemId;
     saveArtistMutation(artistId, (artist) => {
       const item = artist.linkItems.find((entry) => entry.id === itemId);
-      if (item) item.url = input.value.trim();
+      if (item) { item.url = input.value.trim(); item.href = item.url; }
     });
   }
 
@@ -2154,7 +2194,14 @@ import { isPublicLive, isScheduledFuture, isReleaseRelated } from "../lib/releas
     document.getElementById("artist-add")?.addEventListener("click", addArtist);
     document.getElementById("episode-add")?.addEventListener("click", addEpisode);
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
+      const modal = document.getElementById("artist-modal");
+      if (event.key === "Tab" && modal?.classList.contains("is-open") && !document.getElementById("gallery-lightbox")?.classList.contains("is-open")) {
+        const targets = Array.from(modal.querySelectorAll('button, a[href], input, textarea, select, [tabindex="0"]')).filter(el => !el.disabled && el.getClientRects().length);
+        const first = targets[0], last = targets[targets.length - 1];
+        if (event.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) { event.preventDefault(); first?.focus(); }
+      }
+      if (event.key === "Escape" && !document.getElementById("gallery-lightbox")?.classList.contains("is-open")) {
         closeStylePopover();
         closeModals();
       }

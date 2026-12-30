@@ -2428,3 +2428,35 @@ body.admin-mode .gallery-modal-copy .is-empty {
 @media (max-width: 780px) {
   .episode-acervo .portfolio-masonry { column-count: 1; }
 }
+
+/* Artist albums share the portfolio source and existing lightbox. */
+.portfolio-album { break-inside: avoid; border: 2px solid var(--ink, #211d08); background: #fff4bb; margin: 0 0 20px; }
+.portfolio-album summary { cursor: pointer; padding: 16px; list-style-position: inside; }
+.portfolio-album summary:focus-visible { outline: 3px solid #af591f; outline-offset: 4px; }
+.portfolio-album summary h3 { margin: 12px 0; font-size: 1.6rem; }
+.album-cover { display: block; width: 100%; height: 220px; object-fit: cover; margin-bottom: 14px; }
+.album-open-label { display: inline-block; padding: 10px 0; font-weight: 700; }
+.album-body { padding: 0 16px 16px; }
+.album-body > p { margin-bottom: 16px; }
+.album-photo { width: 100%; height: auto; display: block; }
+.album-media .portfolio-image { height: auto; min-height: 0; background: none !important; }
+.album-media figure { margin: 0 0 16px; break-inside: avoid; }
+.album-media figcaption { padding: 10px; font-size: .9rem; overflow-wrap: anywhere; }
+.album-media video { width: 100%; max-height: 70vh; }
+.portfolio-album[open] { column-span: all; }
+.album-media { column-count: 2; }
+@media (max-width: 600px) { .album-media { column-count: 1; } .album-cover { height: 190px; } }
+
+/* Long galleries load photos near the viewport and preserve the full frame. */
+.gallery-asset-image:has(.gallery-asset-photo) { background: var(--cream); }
+.gallery-asset-photo { display: block; width: 100%; height: 300px; object-fit: contain; }
+
+/* Text references remain real content without fabricated artwork thumbnails. */
+body:not(.admin-mode) .portfolio-text-only .portfolio-image,
+body:not(.admin-mode) .link-text-only .link-image,
+body.public-preview .portfolio-text-only .portfolio-image,
+body.public-preview .link-text-only .link-image { display: none; }
+.portfolio-copy, .link-copy, .artist-rich-block { overflow-wrap: anywhere; }
+.contact-board > [hidden] { display: none !important; }
+
+.contact-board { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }

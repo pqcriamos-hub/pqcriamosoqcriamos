@@ -1,6 +1,9 @@
+import { AdminField as Field } from "./workspace/AdminField";
+import { useUnsavedChanges } from "./workspace/EditingContext";
+import { AdminLoadError } from "./workspace/AdminLoadError";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { scheduleReleaseBundle, isReleaseRelated } from "@/lib/release-schedule";
+import { isPublicLive, scheduleReleaseBundle, isReleaseRelated } from "@/lib/release-schedule";
 import {
   fetchContentValue,
   saveContentValue,
@@ -94,7 +97,9 @@ function emptyEpisode(): EpisodeItem {
 
 export function EpisodesAdmin() {
   const queryClient = useQueryClient();
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryKey: ["admin", "episodes"],
     queryFn: async () => ({
       episodes: await fetchContentValue<EpisodeItem[]>("episodes", []),
@@ -117,7 +122,9 @@ export function EpisodesAdmin() {
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "published" | "scheduled" | "draft">(
+    "all",
+  );
   const [editing, setEditing] = useState<EpisodeItem | null>(null);
   const [editingEmbed, setEditingEmbed] = useState<EpisodeEmbeds[string]>({});
   const [editorSnapshot, setEditorSnapshot] = useState("");
@@ -128,8 +135,14 @@ export function EpisodesAdmin() {
   const [scheduleArtistWithEpisode, setScheduleArtistWithEpisode] = useState(true);
   const [scheduleAcervoWithEpisode, setScheduleAcervoWithEpisode] = useState(true);
 
+  useUnsavedChanges(
+    "EpisodesAdmin",
+    dirty || Boolean(editing),
+    saveState === "saving" || uploading,
+  );
+
   useEffect(() => {
-    if (data) {
+    if (data && !dirty) {
       setEpisodes(data.episodes);
       setEmbeds(data.embeds);
       setArtists(data.artists);
@@ -146,7 +159,9 @@ export function EpisodesAdmin() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return episodes.filter((ep) => {
-      if (statusFilter === "published" && !isPublished(ep)) return false;
+      if (statusFilter === "published" && !isPublicLive(ep)) return false;
+      if (statusFilter === "scheduled" && (!isPublished(ep) || !isScheduledFuture(ep)))
+        return false;
       if (statusFilter === "draft" && isPublished(ep)) return false;
       if (!q) return true;
       return [ep.title, ep.code, ep.artist].some((f) =>
@@ -243,8 +258,13 @@ export function EpisodesAdmin() {
     const next = exists ? episodes.map((e) => (e.id === item.id ? item : e)) : [item, ...episodes];
     const nextEmbeds = { ...embeds, [item.id]: editingEmbed };
     markDirty(next, nextEmbeds);
-    const bundle = scheduleReleaseBundle(item, episodes.find((ep) => ep.id === item.id), artists, cards,
-      { artist: scheduleArtistWithEpisode, acervo: scheduleAcervoWithEpisode });
+    const bundle = scheduleReleaseBundle(
+      item,
+      episodes.find((ep) => ep.id === item.id),
+      artists,
+      cards,
+      { artist: scheduleArtistWithEpisode, acervo: scheduleAcervoWithEpisode },
+    );
     if (JSON.stringify(bundle.artists) !== JSON.stringify(artists)) {
       setArtists(bundle.artists);
       setArtistsDirty(true);
@@ -328,7 +348,6 @@ export function EpisodesAdmin() {
     }
   };
 
-
   const persist = async (nextEpisodes: EpisodeItem[], nextArtists: ArtistItem[]) => {
     setSaveState("saving");
     setErrorMsg("");
@@ -345,7 +364,8 @@ export function EpisodesAdmin() {
       if (cardsDirty) await saveContentValue("gallery-cards", cards);
       await saveContentValue("episodes", normalized);
       await saveContentValue("episode-embeds", embeds);
-      if (artistsDirty || nextArtists !== artists) void queryClient.invalidateQueries({ queryKey: ["admin", "artists"] });
+      if (artistsDirty || nextArtists !== artists)
+        void queryClient.invalidateQueries({ queryKey: ["admin", "artists"] });
       if (cardsDirty) void queryClient.invalidateQueries({ queryKey: ["admin", "gallery-cards"] });
       setSaveState("saved");
       setDirty(false);
@@ -363,10 +383,20 @@ export function EpisodesAdmin() {
     for (const ep of episodes) {
       if (!ep.publishAt || ep.published === false || isEpisodeZero(ep)) continue;
       const info = episodeLinkInfo(ep, artists, episodes);
-      if (!info.artist || info.artistPublished || suggestions.some((item) => item.kind === "publish-artist" && item.artistId === info.artistId)) continue;
+      if (
+        !info.artist ||
+        info.artistPublished ||
+        suggestions.some(
+          (item) => item.kind === "publish-artist" && item.artistId === info.artistId,
+        )
+      )
+        continue;
       suggestions.push({
-        kind: "publish-artist", episodeId: ep.id, episodeLabel: ep.code || ep.id,
-        artistId: info.artistId, artistName: info.artist.name || info.artistId,
+        kind: "publish-artist",
+        episodeId: ep.id,
+        episodeLabel: ep.code || ep.id,
+        artistId: info.artistId,
+        artistName: info.artist.name || info.artistId,
         message: `O artista ${info.artist.name || info.artistId} está em rascunho. Confirme a publicação para respeitar a data de estreia definida na ficha dele.`,
       });
     }
@@ -395,11 +425,12 @@ export function EpisodesAdmin() {
     await persist(episodes, nextArtists);
   };
 
+  if (isError) return <AdminLoadError retry={() => void refetch()} />;
   if (isLoading) return <p className="text-sm text-muted-foreground">Carregando episódios…</p>;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="admin-module-header flex items-center justify-between">
         <h2 className="text-lg font-semibold">Episódios</h2>
         <div className="flex items-center gap-2">
           {dirty ? <span className="text-xs text-amber-600">Alterações não salvas</span> : null}
@@ -417,10 +448,15 @@ export function EpisodesAdmin() {
         </div>
       </div>
 
-      {errorMsg ? <p className="text-sm text-destructive">{errorMsg}</p> : null}
+      {errorMsg ? (
+        <p role="alert" className="text-sm text-destructive">
+          {errorMsg}
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <Input
+          aria-label="Buscar por título, código ou artista…"
           placeholder="Buscar por título, código ou artista…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -430,12 +466,13 @@ export function EpisodesAdmin() {
           value={statusFilter}
           onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}
         >
-          <SelectTrigger className="w-40">
+          <SelectTrigger aria-label="Filtrar por publicação" className="w-40">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Todos</SelectItem>
-            <SelectItem value="published">Publicados</SelectItem>
+            <SelectItem value="published">No ar</SelectItem>
+            <SelectItem value="scheduled">Programados</SelectItem>
             <SelectItem value="draft">Rascunhos</SelectItem>
           </SelectContent>
         </Select>
@@ -486,7 +523,11 @@ export function EpisodesAdmin() {
                     </TableCell>
                     <TableCell>
                       <button type="button" onClick={() => togglePublish(ep.id)}>
-                        <Badge variant={isPublished(ep) && !isScheduledFuture(ep) ? "default" : "secondary"}>
+                        <Badge
+                          variant={
+                            isPublished(ep) && !isScheduledFuture(ep) ? "default" : "secondary"
+                          }
+                        >
                           {!isPublished(ep)
                             ? "Rascunho"
                             : isScheduledFuture(ep)
@@ -501,6 +542,7 @@ export function EpisodesAdmin() {
                           size="icon"
                           variant="ghost"
                           onClick={() => move(ep.id, -1)}
+                          aria-label="Subir"
                           title="Subir"
                         >
                           <ArrowUp className="h-4 w-4" />
@@ -509,6 +551,7 @@ export function EpisodesAdmin() {
                           size="icon"
                           variant="ghost"
                           onClick={() => move(ep.id, 1)}
+                          aria-label="Descer"
                           title="Descer"
                         >
                           <ArrowDown className="h-4 w-4" />
@@ -517,6 +560,7 @@ export function EpisodesAdmin() {
                           size="icon"
                           variant="ghost"
                           onClick={() => openEditor(ep)}
+                          aria-label="Editar"
                           title="Editar"
                         >
                           <Pencil className="h-4 w-4" />
@@ -525,6 +569,7 @@ export function EpisodesAdmin() {
                           size="icon"
                           variant="ghost"
                           onClick={() => duplicate(ep.id)}
+                          aria-label="Duplicar"
                           title="Duplicar"
                         >
                           <Copy className="h-4 w-4" />
@@ -534,6 +579,7 @@ export function EpisodesAdmin() {
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-muted"
+                          aria-label="Ver no site"
                           title="Ver no site"
                         >
                           <ExternalLink className="h-4 w-4" />
@@ -542,6 +588,7 @@ export function EpisodesAdmin() {
                           size="icon"
                           variant="ghost"
                           onClick={() => setConfirmId(ep.id)}
+                          aria-label="Remover"
                           title="Remover"
                         >
                           <Trash2 className="h-4 w-4 text-destructive" />
@@ -583,8 +630,8 @@ export function EpisodesAdmin() {
           <AlertDialogHeader>
             <AlertDialogTitle>Descartar alterações?</AlertDialogTitle>
             <AlertDialogDescription>
-              As alterações feitas neste episódio ainda não foram aplicadas. Se descartar, elas serão
-              perdidas. Nenhum dado salvo no Supabase é afetado.
+              As alterações feitas neste episódio ainda não foram aplicadas. Se descartar, elas
+              serão perdidas. Nenhum dado salvo no Supabase é afetado.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -776,7 +823,7 @@ function EpisodeEditor({
         </DialogHeader>
 
         <div className="max-h-[calc(92vh-11rem)] space-y-4 overflow-y-auto px-6 py-4">
-          <Section title="1. Identificação do episódio">
+          <Section aria-label="1. Identificação do episódio" title="1. Identificação do episódio">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Código (ex.: T01EP00)">
                 <Input value={value.code || ""} onChange={(e) => set({ code: e.target.value })} />
@@ -824,6 +871,7 @@ function EpisodeEditor({
           </Section>
 
           <Section
+            aria-label="2. Artista vinculado"
             title="2. Artista vinculado"
             hint="O vínculo controla o catálogo de artistas e a cascata de publicação."
           >
@@ -934,7 +982,7 @@ function EpisodeEditor({
             )}
           </Section>
 
-          <Section title="3. Descrições do episódio">
+          <Section aria-label="3. Descrições do episódio" title="3. Descrições do episódio">
             <Field label="Descrição curta">
               <Textarea
                 value={value.description || ""}
@@ -950,6 +998,7 @@ function EpisodeEditor({
           </Section>
 
           <Section
+            aria-label="4. Participante deste episódio"
             title="4. Participante deste episódio"
             hint="Campos individuais deste episódio. Editar aqui não altera nenhum outro episódio."
           >
@@ -983,13 +1032,18 @@ function EpisodeEditor({
               />
             </Field>
             <LinkPairEditor
+              aria-label="Links do participante"
               title="Links do participante"
               pairs={value.participantLinks || []}
               onChange={(next) => setLinks("participantLinks", next)}
             />
           </Section>
 
-          <Section title="5. Fotos do participante" hint="Adicione até 3 fotos para este episódio.">
+          <Section
+            aria-label="5. Fotos do participante"
+            title="5. Fotos do participante"
+            hint="Adicione até 3 fotos para este episódio."
+          >
             <ParticipantImagesEditor
               episodeId={value.id}
               legacyImage={value.participantImage}
@@ -1000,7 +1054,10 @@ function EpisodeEditor({
             />
           </Section>
 
-          <Section title="6. Links e players do episódio">
+          <Section
+            aria-label="6. Links e players do episódio"
+            title="6. Links e players do episódio"
+          >
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="YouTube URL">
                 <Input
@@ -1044,6 +1101,7 @@ function EpisodeEditor({
               Exibir player de vídeo
             </label>
             <LinkPairEditor
+              aria-label="Links do episódio"
               title="Links do episódio"
               pairs={value.links || []}
               onChange={(next) => setLinks("links", next)}
@@ -1051,6 +1109,7 @@ function EpisodeEditor({
           </Section>
 
           <Section
+            aria-label="7. Thumbnail / capa do episódio"
             title="7. Thumbnail / capa do episódio"
             hint="Fonte oficial da capa exibida na Home, na lista e na página do episódio. Não confundir com as fotos do participante."
           >
@@ -1092,6 +1151,7 @@ function EpisodeEditor({
           </Section>
 
           <Section
+            aria-label="8. Publicação e cascata"
             title="8. Publicação e cascata"
             hint="Nada é apagado. A cascata com o artista vinculado é sempre confirmada no salvamento."
           >
@@ -1114,13 +1174,19 @@ function EpisodeEditor({
                   onChange={(e) => set({ publishAt: localInputToIso(e.target.value) })}
                 />
                 {value.publishAt ? (
-                  <Button type="button" size="sm" variant="outline" onClick={() => set({ publishAt: undefined })}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => set({ publishAt: undefined })}
+                  >
                     Publicar agora (limpar data)
                   </Button>
                 ) : null}
               </div>
               <p className="text-xs text-muted-foreground">
-                Com “Publicado” marcado e uma data futura, o episódio aparece sozinho no site nesse dia e hora.
+                Com “Publicado” marcado e uma data futura, o episódio aparece sozinho no site nesse
+                dia e hora.
               </p>
             </div>
             {!link.isEp00 && link.artist && (value.publishAt || originalPublishAt) ? (
@@ -1130,20 +1196,38 @@ function EpisodeEditor({
                   checked={scheduleArtist}
                   onChange={(e) => onToggleScheduleArtist(e.target.checked)}
                 />
-                Sincronizar a estreia do artista ({link.artist.name || link.artist.id}); artistas já no ar permanecem publicados
+                Sincronizar a estreia do artista ({link.artist.name || link.artist.id}); artistas já
+                no ar permanecem publicados
               </label>
             ) : null}
             {!link.isEp00 && (value.publishAt || originalPublishAt) ? (
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={scheduleAcervo} onChange={(e) => onToggleScheduleAcervo(e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={scheduleAcervo}
+                    onChange={(e) => onToggleScheduleAcervo(e.target.checked)}
+                  />
                   Sincronizar acervo e obras vinculados com esta data
                 </label>
                 <p className="text-xs text-muted-foreground">
-                  {cards.filter((card) => isReleaseRelated(card, value, link.artistId) || card.items?.some((item) => isReleaseRelated(item, value, link.artistId))).length} acervo(s) relacionado(s).
-                  {" "}Vincule pelo ID/slug/código completo do episódio ou ID do artista no Acervo. Rascunhos permanecem ocultos; obras já públicas do artista não são retiradas do ar.
+                  {
+                    cards.filter(
+                      (card) =>
+                        isReleaseRelated(card, value, link.artistId) ||
+                        card.items?.some((item) => isReleaseRelated(item, value, link.artistId)),
+                    ).length
+                  }{" "}
+                  acervo(s) relacionado(s). Vincule pelo ID/slug/código completo do episódio ou ID
+                  do artista no Acervo. Rascunhos permanecem ocultos; obras já públicas do artista
+                  não são retiradas do ar.
                 </p>
-                {link.artist?.published === false ? <p className="text-xs text-muted-foreground">O artista está em rascunho. Confirme também sua publicação ao salvar para ele estrear junto.</p> : null}
+                {link.artist?.published === false ? (
+                  <p className="text-xs text-muted-foreground">
+                    O artista está em rascunho. Confirme também sua publicação ao salvar para ele
+                    estrear junto.
+                  </p>
+                ) : null}
               </div>
             ) : null}
             {link.isEp00 ? (
@@ -1159,6 +1243,9 @@ function EpisodeEditor({
           </Section>
         </div>
 
+        <p className="px-6 pt-4 text-xs text-muted-foreground">
+          Aplicar atualiza a lista. Para atualizar o site, use Salvar alterações no topo da lista.
+        </p>
         <DialogFooter className="border-t px-6 py-4">
           {validationMsg ? (
             <p className="mr-auto text-sm text-destructive">{validationMsg}</p>
@@ -1167,7 +1254,7 @@ function EpisodeEditor({
             Cancelar
           </Button>
           <Button onClick={submit} disabled={uploading}>
-            Salvar alterações
+            Aplicar ao episódio
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1255,20 +1342,25 @@ function ParticipantImagesEditor({
                 <div className="truncate text-xs text-muted-foreground">
                   {img.name}
                   {img.size ? ` · ${formatBytes(img.size)}` : ""}
-                  {img.uploadedAt ? ` · ${new Date(img.uploadedAt).toLocaleDateString("pt-BR")}` : ""}
+                  {img.uploadedAt
+                    ? ` · ${new Date(img.uploadedAt).toLocaleDateString("pt-BR")}`
+                    : ""}
                 </div>
                 <div className="grid gap-2 sm:grid-cols-3">
                   <Input
+                    aria-label="Legenda"
                     value={img.caption}
                     onChange={(e) => patch(img.id, { caption: e.target.value })}
                     placeholder="Legenda"
                   />
                   <Input
+                    aria-label="Texto alternativo"
                     value={img.alt}
                     onChange={(e) => patch(img.id, { alt: e.target.value })}
                     placeholder="Texto alternativo"
                   />
                   <Input
+                    aria-label="Crédito"
                     value={img.credit}
                     onChange={(e) => patch(img.id, { credit: e.target.value })}
                     placeholder="Crédito"
@@ -1330,16 +1422,6 @@ function ParticipantImagesEditor({
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs">{label}</Label>
-      {children}
-    </div>
-  );
-}
-
 function LinkPairEditor({
   title,
   pairs,
@@ -1369,12 +1451,14 @@ function LinkPairEditor({
         pairs.map((pair) => (
           <div key={pair.id} className="flex flex-wrap items-center gap-2">
             <Input
+              aria-label="Rótulo"
               className="max-w-[180px]"
               placeholder="Rótulo"
               value={pair.label || ""}
               onChange={(e) => update(pair.id as string, { label: e.target.value })}
             />
             <Input
+              aria-label="https://…"
               className="flex-1"
               placeholder="https://…"
               value={pair.href || ""}
@@ -1384,6 +1468,7 @@ function LinkPairEditor({
               size="icon"
               variant="ghost"
               onClick={() => onChange(pairs.filter((p) => p.id !== pair.id))}
+              aria-label="Remover link"
               title="Remover link"
             >
               <Trash2 className="h-4 w-4 text-destructive" />
